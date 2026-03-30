@@ -1,0 +1,141 @@
+@using System.Net
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject DialogService DialogService
+@inject NotificationService NotificationService
+
+@using global::Customers.Shared.Dtos
+
+<RadzenTemplateForm TItem="CreateCustomerModel" Data="@_model" Submit="OnSubmit">
+    <RadzenFieldset Text="Dane klienta" Style="margin-bottom: 1rem;">
+        <RadzenStack Gap="1rem">
+            <RadzenRow Gap="1rem">
+                <RadzenStack Gap="0px">
+                    <RadzenLabel Text="Imię" />
+                    <RadzenTextBox @bind-Value="_model.FirstName" Style="width: 100%;" Name="FirstName" />
+                </RadzenStack>
+                <RadzenStack Gap="0px">
+                    <RadzenLabel Text="Nazwisko" />
+                    <RadzenTextBox @bind-Value="_model.LastName" Style="width: 100%;" Name="LastName" />
+                </RadzenStack>
+            </RadzenRow>
+            <RadzenStack Gap="0px">
+                <RadzenLabel Text="PESEL (11 cyfr)" />
+                <RadzenTextBox @bind-Value="_model.Pesel" Style="width: 100%;" Name="Pesel" MaxLength="11" Disabled="@IsEdit" />
+            </RadzenStack>
+            <RadzenStack Gap="0px">
+                <RadzenLabel Text="E-mail" />
+                <RadzenTextBox @bind-Value="_model.Email" Style="width: 100%;" Name="Email" />
+            </RadzenStack>
+            <RadzenStack Gap="0px">
+                <RadzenLabel Text="Telefon" />
+                <RadzenTextBox @bind-Value="_model.PhoneNumber" Style="width: 100%;" Name="PhoneNumber" />
+            </RadzenStack>
+            <RadzenStack Gap="0px">
+                <RadzenLabel Text="Ulica i numer" />
+                <RadzenTextBox @bind-Value="_model.Street" Style="width: 100%;" Name="Street" />
+            </RadzenStack>
+            <RadzenRow Gap="1rem">
+                <RadzenStack Gap="0px">
+                    <RadzenLabel Text="Miasto" />
+                    <RadzenTextBox @bind-Value="_model.City" Style="width: 100%;" Name="City" />
+                </RadzenStack>
+                <RadzenStack Gap="0px">
+                    <RadzenLabel Text="Kod pocztowy" />
+                    <RadzenTextBox @bind-Value="_model.PostalCode" Style="width: 100%;" Name="PostalCode" />
+                </RadzenStack>
+            </RadzenRow>
+        </RadzenStack>
+    </RadzenFieldset>
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" JustifyContent="JustifyContent.End">
+        <RadzenButton ButtonType="ButtonType.Submit" Text="Zapisz" Icon="save" />
+        <RadzenButton ButtonType="ButtonType.Button" Text="Anuluj" Variant="Variant.Outlined" Click="OnCancel" />
+    </RadzenStack>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter]
+    public EventCallback OnCustomerAdded { get; set; }
+
+    [Parameter]
+    public CustomerDto? Customer { get; set; }
+
+    private CreateCustomerModel _model = new();
+
+    private bool IsEdit => Customer is not null;
+
+    protected override void OnParametersSet()
+    {
+        if (Customer is null)
+        {
+            _model = new CreateCustomerModel();
+            return;
+        }
+
+        _model = new CreateCustomerModel
+        {
+            FirstName = Customer.FirstName,
+            LastName = Customer.LastName,
+            Pesel = Customer.Pesel,
+            PhoneNumber = Customer.PhoneNumber,
+            Street = Customer.Street,
+            City = Customer.City,
+            PostalCode = Customer.PostalCode,
+            Email = Customer.Email
+        };
+    }
+
+    private async Task OnSubmit()
+    {
+        var baseUrl = new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority);
+        var payload = new
+        {
+            _model.FirstName,
+            _model.LastName,
+            _model.Pesel,
+            _model.PhoneNumber,
+            _model.Street,
+            _model.City,
+            _model.PostalCode,
+            _model.Email
+        };
+
+        HttpResponseMessage response;
+        if (IsEdit)
+        {
+            var url = $"{baseUrl}/api/customers/{Customer!.Id}";
+            response = await Http.PutAsJsonAsync(url, payload);
+        }
+        else
+        {
+            var url = $"{baseUrl}/api/customers/";
+            response = await Http.PostAsJsonAsync(url, payload);
+        }
+
+        if (response.IsSuccessStatusCode)
+        {
+            NotificationService.Notify(NotificationSeverity.Success, "Sukces", IsEdit ? "Klient został zaktualizowany." : "Klient został dodany.");
+            DialogService.Close();
+            await OnCustomerAdded.InvokeAsync();
+        }
+        else
+        {
+            var errorMsg = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+            NotificationService.Notify(NotificationSeverity.Error, "Błąd", errorMsg);
+        }
+    }
+
+    private void OnCancel() => DialogService.Close();
+
+    private class CreateCustomerModel
+    {
+        public string FirstName { get; set; } = "";
+        public string LastName { get; set; } = "";
+        public string Pesel { get; set; } = "";
+        public string PhoneNumber { get; set; } = "";
+        public string Street { get; set; } = "";
+        public string City { get; set; } = "";
+        public string PostalCode { get; set; } = "";
+        public string Email { get; set; } = "";
+    }
+}

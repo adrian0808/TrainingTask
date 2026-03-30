@@ -1,0 +1,324 @@
+@page "/materials"
+@using System.Net
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject NotificationService NotificationService
+
+<PageTitle>Kartoteka surowców</PageTitle>
+
+<div class="customers-header">
+    <div class="customers-header__title">Kartoteka surowców</div>
+    <div class="customers-header__actions">
+        <RadzenButton Text="@(_editorOpen ? "Zamknij formularz" : "Dodaj surowiec")"
+                      Icon="@(_editorOpen ? "close" : "add")"
+                      Variant="Variant.Filled"
+                      Click="@OpenCreate" />
+        <RadzenButton Text="Odśwież listę" Click="LoadMaterials" Icon="refresh" Variant="Variant.Outlined" />
+    </div>
+</div>
+
+@if (_editorOpen)
+{
+    <div class="customers-empty-filter" style="margin-bottom: .75rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.75rem;">
+            <strong>@(_editing is null ? "Nowy surowiec" : "Edycja surowca")</strong>
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 180px 160px; gap:.75rem; align-items:end;">
+            <div>
+                <RadzenLabel Text="Nazwa" />
+                <RadzenTextBox @bind-Value="_form.Name" Style="width:100%;" />
+            </div>
+            <div>
+                <RadzenLabel Text="Kod" />
+                <RadzenTextBox @bind-Value="_form.Code" Style="width:100%;" Disabled="@(_editing is not null)" />
+            </div>
+            <div>
+                <RadzenLabel Text="Jednostka" />
+                <RadzenDropDown Data="@_units"
+                                TValue="string"
+                                @bind-Value="_form.Unit"
+                                Style="width:100%;" />
+            </div>
+        </div>
+
+        @if (_editing is not null)
+        {
+            <div style="margin-top:.75rem;">
+                <RadzenCheckBox TValue="bool" Value="@_form.IsActive" Change="OnActiveChanged" />
+                <RadzenLabel Text="Aktywny" Style="margin-left:.5rem;" />
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_editorError))
+        {
+            <div style="margin-top:.75rem; color:#b42318;">@_editorError</div>
+        }
+
+        <div style="margin-top:1rem; display:flex; gap:.5rem; justify-content:flex-end;">
+            <RadzenButton Text="Zapisz" Icon="save" Click="@SaveMaterial" Disabled="@_saving" />
+            <RadzenButton Text="Anuluj" Variant="Variant.Outlined" Click="@CloseEditor" Disabled="@_saving" />
+        </div>
+    </div>
+}
+
+@if (_loading)
+{
+    <div style="margin: 1rem 0;">
+        <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" />
+    </div>
+}
+else
+{
+    <RadzenDataGrid Data="@_materials"
+                    TItem="MaterialRow"
+                    Style="min-width: 1300px;"
+                    AllowSorting="true"
+                    AllowFiltering="true"
+                    FilterMode="FilterMode.Advanced"
+                    AllowPaging="true"
+                    PageSize="20"
+                    EmptyText="Brak surowców do wyświetlenia.">
+        <Columns>
+            <RadzenDataGridColumn TItem="MaterialRow" Property="Name" Title="Nazwa" Width="320px" Filterable="true" />
+            <RadzenDataGridColumn TItem="MaterialRow" Property="Code" Title="Kod" Width="210px" Filterable="true" />
+            <RadzenDataGridColumn TItem="MaterialRow" Property="Unit" Title="Jednostka" Width="170px" Filterable="true" />
+            <RadzenDataGridColumn TItem="MaterialRow" Property="TotalQuantityReceived" Title="Ilość łączna" Width="200px" Filterable="true">
+                <Template Context="m">@m.TotalQuantityReceived.ToString("0.##")</Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn TItem="MaterialRow" Property="Status" Title="Status" Width="180px" Filterable="true" Type="typeof(MaterialStatus)" />
+            <RadzenDataGridColumn TItem="MaterialRow" Title="Akcje" Filterable="false" Sortable="false" Width="340px">
+                <Template Context="m">
+                    <RadzenButton Text="Edytuj"
+                                  Icon="edit"
+                                  Size="ButtonSize.Small"
+                                  Variant="Variant.Outlined"
+                                  Click="@(() => OpenEdit(m))" />
+                    @if (m.IsActive)
+                    {
+                        <RadzenButton Text="Dezaktywuj"
+                                      Icon="block"
+                                      Size="ButtonSize.Small"
+                                      Variant="Variant.Outlined"
+                                      ButtonStyle="ButtonStyle.Danger"
+                                      Click="@(async () => await DeactivateMaterial(m.Id))"
+                                      style="margin-left:.5rem;" />
+                    }
+                </Template>
+            </RadzenDataGridColumn>
+        </Columns>
+    </RadzenDataGrid>
+}
+
+@code {
+    private List<global::Materials.Shared.Dtos.MaterialDto> _materialsRaw = new();
+    private List<MaterialRow> _materials = new();
+    private List<string> _units = new();
+    private bool _loading;
+    private bool _showInactive;
+    private bool _editorOpen;
+    private bool _saving;
+    private string? _editorError;
+    private MaterialRow? _editing;
+    private MaterialForm _form = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUnits();
+        await LoadMaterials();
+    }
+
+    private async Task LoadUnits()
+    {
+        try
+        {
+            _units = await Http.GetFromJsonAsync<List<string>>(BaseUrl + "/api/materials/units") ?? new();
+        }
+        catch
+        {
+            _units = new() { "Kg", "Ton", "Szt", "M3", "Litr", "M2" };
+        }
+    }
+
+    private async Task LoadMaterials()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _materialsRaw = await Http.GetFromJsonAsync<List<global::Materials.Shared.Dtos.MaterialDto>>(BaseUrl + "/api/materials?activeOnly=false") ?? new();
+
+            _materials = _materialsRaw
+                .Select(m => new MaterialRow(
+                    m.Id,
+                    m.Name,
+                    m.Code,
+                    m.Unit,
+                    m.TotalQuantityReceived,
+                    m.IsActive,
+                    m.IsActive ? MaterialStatus.Aktywny : MaterialStatus.Nieaktywny))
+                .OrderBy(m => m.Name)
+                .ToList();
+        }
+        catch
+        {
+            _materialsRaw = new();
+            _materials = new();
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenCreate()
+    {
+        if (_editorOpen)
+        {
+            CloseEditor();
+            return;
+        }
+
+        _editing = null;
+        _editorError = null;
+        _form = new MaterialForm { Unit = _units.FirstOrDefault() ?? "Kg", IsActive = true };
+        _editorOpen = true;
+    }
+
+    private void OpenEdit(MaterialRow row)
+    {
+        _editing = row;
+        _editorError = null;
+        _form = new MaterialForm
+        {
+            Name = row.Name,
+            Code = row.Code,
+            Unit = row.Unit,
+            IsActive = row.IsActive
+        };
+        _editorOpen = true;
+    }
+
+    private void CloseEditor()
+    {
+        _editorOpen = false;
+        _editorError = null;
+        _editing = null;
+        _form = new MaterialForm();
+    }
+
+    private async Task SaveMaterial()
+    {
+        _editorError = null;
+
+        if (string.IsNullOrWhiteSpace(_form.Name) || string.IsNullOrWhiteSpace(_form.Code) || string.IsNullOrWhiteSpace(_form.Unit))
+        {
+            _editorError = "Uzupełnij nazwę, kod i jednostkę.";
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            HttpResponseMessage response;
+            if (_editing is null)
+            {
+                var payload = new
+                {
+                    Name = _form.Name.Trim(),
+                    Code = _form.Code.Trim(),
+                    Unit = _form.Unit
+                };
+                response = await Http.PostAsJsonAsync(BaseUrl + "/api/materials", payload);
+            }
+            else
+            {
+                var payload = new
+                {
+                    Id = _editing.Id,
+                    Name = _form.Name.Trim(),
+                    Unit = _form.Unit,
+                    IsActive = _form.IsActive
+                };
+                response = await Http.PutAsJsonAsync(BaseUrl + $"/api/materials/{_editing.Id}", payload);
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _editorError = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+                return;
+            }
+
+            CloseEditor();
+            await LoadMaterials();
+        }
+        catch
+        {
+            _editorError = "Nie udało się połączyć z serwerem.";
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task DeactivateMaterial(Guid materialId)
+    {
+        try
+        {
+            var response = await Http.DeleteAsync(BaseUrl + $"/api/materials/{materialId}");
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadMaterials();
+            }
+            else
+            {
+                var errorMsg = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+                NotificationService.Notify(NotificationSeverity.Error, "Błąd", errorMsg);
+            }
+        }
+        catch
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Błąd", "Nie udało się połączyć z serwerem.");
+        }
+    }
+
+
+    private async Task OnShowInactiveChanged(bool value)
+    {
+        _showInactive = value;
+        await LoadMaterials();
+    }
+
+    private void OnActiveChanged(bool value)
+    {
+        _form.IsActive = value;
+    }
+
+    private string BaseUrl => new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority);
+
+    private enum MaterialStatus
+    {
+        Aktywny,
+        Nieaktywny
+    }
+
+    private sealed record MaterialRow(
+        Guid Id,
+        string Name,
+        string Code,
+        string Unit,
+        decimal TotalQuantityReceived,
+        bool IsActive,
+        MaterialStatus Status);
+
+    private sealed class MaterialForm
+    {
+        public string Name { get; set; } = "";
+        public string Code { get; set; } = "";
+        public string Unit { get; set; } = "";
+        public bool IsActive { get; set; } = true;
+    }
+}

@@ -1,0 +1,36 @@
+# Visual Studio / VS Code
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Build
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+*.dll
+*.exe
+*.pdb
+*.cache
+
+# NuGet
+*.nupkg
+**/packages/
+
+# Logs (lokalne)
+*.log
+
+# Test results
+TestResults/
+[Tt]est[Rr]esult*/
+*.trx
+
+# OS
+Thumbs.db
+Desktop.ini
+
+# Rider
+.idea/

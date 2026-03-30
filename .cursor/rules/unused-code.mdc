@@ -1,0 +1,17 @@
+---
+description: Pytaj o usunięcie klas i metod bez referencji (nieużywany kod)
+alwaysApply: true
+---
+
+# Nieużywany kod – pytaj o usunięcie
+
+Przy tworzeniu lub przeglądzie kodu:
+
+- Jeśli **klasa** lub **metoda** nie ma żadnych referencji (nigdzie nie jest używana), **zapytaj użytkownika**, czy można ją usunąć.
+- Nie usuwaj takiego kodu z automatu – użytkownik może go planować użyć później lub celowo zostawić (np. na potrzeby testów, rozszerzeń).
+- Możesz wskazać konkretne typy/metody i zaproponować usunięcie: *„Klasa X i metoda Y nie są nigdzie referencowane. Czy mam je usunąć?”*
+
+Wyjątki (nie pytaj o usunięcie):
+
+- Punkty wejścia (np. `Main`, endpointy Carter, handlery MediatR zarejestrowane przez assembly).
+- Klasa/metoda celowo eksponowana w kontrakcie (np. w Shared jako część API modułu).

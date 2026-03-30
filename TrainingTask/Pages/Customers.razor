@@ -1,0 +1,357 @@
+@page "/customers"
+@using System.Net
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject DialogService DialogService
+@inject NotificationService NotificationService
+
+<PageTitle>Kartoteka klientów</PageTitle>
+
+<div class="customers-header">
+    <div class="customers-header__title">Kartoteka klientów</div>
+    <div class="customers-header__actions">
+        <RadzenCheckBox TValue="bool" Value="@_showHidden" Change="OnShowHiddenChanged" />
+        <RadzenLabel Text="Pokaż ukrytych" Style="color: #fff;" />
+        <RadzenButton Text="Dodaj klienta" Icon="add" Variant="Variant.Filled" Click="OpenAddDialog" />
+        <RadzenButton Text="Odśwież listę" Click="LoadCustomers" Icon="refresh" Variant="Variant.Outlined" />
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div style="margin: 1rem 0;">
+        <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" />
+    </div>
+}
+
+<div class="customers-list">
+    @if (!_loading)
+    {
+        @if (_allCustomers.Count == 0)
+        {
+            <RadzenText>Brak klientów do wyświetlenia.</RadzenText>
+        }
+        else
+        {
+            <div class="customers-grid customers-grid--header" role="row">
+                @foreach (var col in _columnDefinitions)
+                {
+                    <div class="customers-grid__cell customers-grid__header-cell customers-grid__cell--@col.CssClass @(col.AlignRight ? "customers-grid__header-cell--right" : "")" role="columnheader">
+                        <span class="customers-grid__header-label-text">@col.Label</span>
+                        <button type="button" class="customers-grid__header-sort" title="Sortuj" @onclick="() => ChangeSort(col.Column)">@SortMark(col.Column)</button>
+                        <button type="button" class="customers-grid__header-filter" title="Filtruj tę kolumnę" @onclick="() => ToggleFilter(col.Column)" @onclick:stopPropagation="true">🔍</button>
+
+                        @if (_filterOpenColumn == col.Column)
+                        {
+                            <div class="customers-filter" @onclick:stopPropagation="true">
+                                <label class="customers-filter__label" for="@($"filter-input-{col.Column}")">Filtruj po: @col.Label</label>
+                                <input id="@($"filter-input-{col.Column}")"
+                                       type="text"
+                                       class="customers-filter-input"
+                                       placeholder="Wpisz wartość…"
+                                       value="@GetFilter(col.Column)"
+                                       @oninput="@(e => OnFilterInput(col.Column, e))" />
+                                <div class="customers-filter__actions">
+                                    <RadzenButton Text="Wyczyść" Size="ButtonSize.Small" Variant="Variant.Outlined" Click="@(() => ClearFilter(col.Column))" />
+                                    <RadzenButton Text="Zamknij" Size="ButtonSize.Small" Click="@CloseFilterPanel" />
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                <div class="customers-grid__cell customers-grid__cell--actions" role="columnheader">Akcje</div>
+            </div>
+
+            @if (_customers.Count == 0)
+            {
+                <div class="customers-empty-filter">
+                    <RadzenText>Żaden klient nie pasuje do filtra. Zmień wpis albo wyczyść filtr (🔍 → Wyczyść).</RadzenText>
+                </div>
+            }
+            else
+            {
+                @foreach (var c in _pagedCustomers)
+                {
+                    <div class="customers-row customers-grid" role="row">
+                        <div class="customers-grid__cell customers-grid__cell--name" role="cell">
+                            <div class="customers-row__name">@c.FirstName @c.LastName</div>
+                        </div>
+                        <div class="customers-grid__cell customers-grid__cell--pesel" role="cell">@c.Pesel</div>
+                        <div class="customers-grid__cell customers-grid__cell--email" role="cell">@c.Email</div>
+                        <div class="customers-grid__cell customers-grid__cell--phone" role="cell">@c.PhoneNumber</div>
+                        <div class="customers-grid__cell customers-grid__cell--city" role="cell">@c.City</div>
+                        <div class="customers-grid__cell customers-grid__cell--deliveries" role="cell">
+                            <div class="customers-row__badge">@c.DeliveryCount</div>
+                        </div>
+                        <div class="customers-grid__cell customers-grid__cell--actions" role="cell">
+                            @if (c.IsDeleted)
+                            {
+                                <RadzenButton Text="Odkryj" Icon="visibility" Variant="Variant.Outlined" Size="ButtonSize.Small" Click="@(() => RestoreCustomer(c.Id))" />
+                            }
+                            else
+                            {
+                                <RadzenButton Text="Edytuj" Icon="edit" Variant="Variant.Outlined" Size="ButtonSize.Small" Click="@(() => OpenEditDialog(c))" />
+                                <RadzenButton Text="Ukryj" Icon="visibility_off" Variant="Variant.Outlined" ButtonStyle="ButtonStyle.Danger" Size="ButtonSize.Small" Click="@(() => HideCustomer(c.Id))" style="margin-left: .5rem;" />
+                            }
+                        </div>
+                    </div>
+                }
+            }
+
+            <div style="margin-top: 1rem;">
+                <RadzenPager Count="@_customers.Count" PageSize="@PageSize" PageChanged="@OnPageChanged" ShowPageNumbers="true" />
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private List<global::Customers.Shared.Dtos.CustomerDto> _allCustomers = new();
+    private List<global::Customers.Shared.Dtos.CustomerDto> _customers = new();
+    private bool _loading;
+    private bool _showHidden;
+    private const int PageSize = 20;
+    private int _skip;
+
+    private SortColumn _sortColumn = SortColumn.LastName;
+    private bool _sortAsc = true;
+
+    private SortColumn? _filterOpenColumn;
+    private readonly Dictionary<SortColumn, string> _filters = new();
+
+    private readonly List<ColumnDef> _columnDefinitions = new()
+    {
+        new("Klient", SortColumn.LastName, "name"),
+        new("PESEL", SortColumn.Pesel, "pesel"),
+        new("E-mail", SortColumn.Email, "email"),
+        new("Telefon", SortColumn.PhoneNumber, "phone"),
+        new("Miasto", SortColumn.City, "city"),
+        new("Dostawy", SortColumn.DeliveryCount, "deliveries", AlignRight: true)
+    };
+
+    private List<global::Customers.Shared.Dtos.CustomerDto> _pagedCustomers =>
+        _customers.Skip(_skip).Take(PageSize).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCustomers();
+    }
+
+    private async Task OpenAddDialog()
+    {
+        await DialogService.OpenAsync<AddCustomerDialog>(
+            "Dodaj klienta",
+            new Dictionary<string, object>
+            {
+                { "OnCustomerAdded", EventCallback.Factory.Create(this, LoadCustomers) }
+            },
+            new DialogOptions { Width = "720px" });
+    }
+
+    private async Task OpenEditDialog(global::Customers.Shared.Dtos.CustomerDto customer)
+    {
+        await DialogService.OpenAsync<AddCustomerDialog>(
+            "Edytuj klienta",
+            new Dictionary<string, object>
+            {
+                { "OnCustomerAdded", EventCallback.Factory.Create(this, LoadCustomers) },
+                { "Customer", customer }
+            },
+            new DialogOptions { Width = "720px" });
+    }
+
+    private void OnPageChanged(PagerEventArgs args)
+    {
+        _skip = args.Skip;
+    }
+
+    private void ChangeSort(SortColumn column)
+    {
+        if (_sortColumn == column)
+        {
+            _sortAsc = !_sortAsc;
+        }
+        else
+        {
+            _sortColumn = column;
+            _sortAsc = true;
+        }
+
+        ApplyView();
+        _skip = 0;
+    }
+
+    private string SortMark(SortColumn column)
+    {
+        if (_sortColumn != column) return "";
+        return _sortAsc ? "▲" : "▼";
+    }
+
+    private void ApplyView()
+    {
+        IEnumerable<global::Customers.Shared.Dtos.CustomerDto> query = _allCustomers;
+
+        foreach (var kv in _filters)
+        {
+            var value = (kv.Value ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(value))
+                continue;
+
+            query = kv.Key switch
+            {
+                SortColumn.LastName => query.Where(c => ($"{c.LastName} {c.FirstName}").Contains(value, StringComparison.OrdinalIgnoreCase)),
+                SortColumn.Pesel => query.Where(c => (c.Pesel ?? "").Contains(value, StringComparison.OrdinalIgnoreCase)),
+                SortColumn.Email => query.Where(c => (c.Email ?? "").Contains(value, StringComparison.OrdinalIgnoreCase)),
+                SortColumn.PhoneNumber => query.Where(c => (c.PhoneNumber ?? "").Contains(value, StringComparison.OrdinalIgnoreCase)),
+                SortColumn.City => query.Where(c => (c.City ?? "").Contains(value, StringComparison.OrdinalIgnoreCase)),
+                SortColumn.DeliveryCount => int.TryParse(value, out var n)
+                    ? query.Where(c => c.DeliveryCount == n)
+                    : query.Where(c => c.DeliveryCount.ToString().Contains(value, StringComparison.OrdinalIgnoreCase)),
+                _ => query
+            };
+        }
+
+        IOrderedEnumerable<global::Customers.Shared.Dtos.CustomerDto> ordered = _sortColumn switch
+        {
+            SortColumn.Pesel => _sortAsc ? query.OrderBy(c => c.Pesel) : query.OrderByDescending(c => c.Pesel),
+            SortColumn.Email => _sortAsc ? query.OrderBy(c => c.Email) : query.OrderByDescending(c => c.Email),
+            SortColumn.PhoneNumber => _sortAsc ? query.OrderBy(c => c.PhoneNumber) : query.OrderByDescending(c => c.PhoneNumber),
+            SortColumn.City => _sortAsc ? query.OrderBy(c => c.City) : query.OrderByDescending(c => c.City),
+            SortColumn.DeliveryCount => _sortAsc ? query.OrderBy(c => c.DeliveryCount) : query.OrderByDescending(c => c.DeliveryCount),
+            _ => _sortAsc ? query.OrderBy(c => c.LastName) : query.OrderByDescending(c => c.LastName),
+        };
+
+        // Domyślnie (i jako tie-breaker): nazwisko, potem imię
+        if (_sortColumn != SortColumn.LastName)
+        {
+            ordered = ordered.ThenBy(c => c.LastName).ThenBy(c => c.FirstName);
+        }
+        else
+        {
+            ordered = ordered.ThenBy(c => c.FirstName);
+        }
+
+        _customers = ordered.ToList();
+    }
+
+    private async Task LoadCustomers()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            var includeHidden = _showHidden ? "true" : "false";
+            var url = new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority) + $"/api/customers/?includeHidden={includeHidden}";
+            _allCustomers = await Http.GetFromJsonAsync<List<global::Customers.Shared.Dtos.CustomerDto>>(url) ?? new List<global::Customers.Shared.Dtos.CustomerDto>();
+            ApplyView();
+            _skip = 0;
+        }
+        catch
+        {
+            // Na razie bez NotificationService – w przyszłości: NotificationService.Notify(NotificationSeverity.Error, "Błąd", ex.Message);
+            _allCustomers = new List<global::Customers.Shared.Dtos.CustomerDto>();
+            _customers = new List<global::Customers.Shared.Dtos.CustomerDto>();
+            _skip = 0;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task HideCustomer(Guid customerId)
+    {
+        try
+        {
+            var url = new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority) + $"/api/customers/{customerId}";
+            var response = await Http.DeleteAsync(url);
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadCustomers();
+            }
+            else
+            {
+                var errorMsg = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+                NotificationService.Notify(NotificationSeverity.Error, "Błąd", errorMsg);
+            }
+        }
+        catch
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Błąd", "Nie udało się połączyć z serwerem.");
+        }
+    }
+
+    private async Task RestoreCustomer(Guid customerId)
+    {
+        try
+        {
+            var url = new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority) + $"/api/customers/{customerId}/restore";
+            var response = await Http.PatchAsync(url, null);
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadCustomers();
+            }
+            else
+            {
+                var errorMsg = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+                NotificationService.Notify(NotificationSeverity.Error, "Błąd", errorMsg);
+            }
+        }
+        catch
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Błąd", "Nie udało się połączyć z serwerem.");
+        }
+    }
+
+    private async Task OnShowHiddenChanged(bool value)
+    {
+        _showHidden = value;
+        await LoadCustomers();
+    }
+
+    private void ToggleFilter(SortColumn column)
+    {
+        _filterOpenColumn = _filterOpenColumn == column ? null : column;
+    }
+
+    private void CloseFilterPanel() => _filterOpenColumn = null;
+
+    private string GetFilter(SortColumn column)
+    {
+        if (_filters.TryGetValue(column, out var v)) return v ?? "";
+        return "";
+    }
+
+    private void OnFilterInput(SortColumn column, ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString() ?? "";
+        if (string.IsNullOrWhiteSpace(value))
+            _filters.Remove(column);
+        else
+            _filters[column] = value;
+
+        ApplyView();
+        _skip = 0;
+    }
+
+    private void ClearFilter(SortColumn column)
+    {
+        _filters.Remove(column);
+        ApplyView();
+        _skip = 0;
+    }
+
+    private enum SortColumn
+    {
+        LastName,
+        Pesel,
+        Email,
+        PhoneNumber,
+        City,
+        DeliveryCount
+    }
+
+    private record ColumnDef(string Label, SortColumn Column, string CssClass, bool AlignRight = false);
+}

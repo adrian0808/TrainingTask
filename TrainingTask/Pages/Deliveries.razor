@@ -1,0 +1,532 @@
+@page "/deliveries"
+@using System.Net
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject NotificationService NotificationService
+
+<PageTitle>Kartoteka dostaw</PageTitle>
+
+<div class="customers-header">
+    <div class="customers-header__title">Kartoteka dostaw</div>
+    <div class="customers-header__actions">
+        <RadzenButton Text="@(_addPanelOpen ? "Zamknij formularz" : "Dodaj dostawę")"
+                      Icon="@(_addPanelOpen ? "close" : "add")"
+                      Variant="Variant.Filled"
+                      Click="@ToggleAddPanel" />
+        <RadzenButton Text="Odśwież listę" Click="LoadDeliveries" Icon="refresh" Variant="Variant.Outlined" />
+    </div>
+</div>
+
+@if (_addPanelOpen)
+{
+    <div class="customers-empty-filter" style="margin-bottom: .75rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.75rem;">
+            <strong>Nowa dostawa</strong>
+        </div>
+
+        <div style="display:grid; grid-template-columns: 1fr 220px; gap:.75rem; align-items:end;">
+            <div>
+                <RadzenLabel Text="Klient" />
+                <RadzenDropDown Data="@_customerOptions"
+                                TextProperty="Name"
+                                ValueProperty="Id"
+                                TValue="Guid?"
+                                @bind-Value="_newDelivery.CustomerId"
+                                Style="width:100%;" />
+            </div>
+            <div>
+                <RadzenLabel Text="Data dostawy" />
+                <RadzenDatePicker @bind-Value="_newDelivery.DeliveryDate"
+                                  DateFormat="yyyy-MM-dd"
+                                  Style="width:100%;" />
+            </div>
+        </div>
+
+        <div style="margin-top:.75rem;">
+            <strong>Pozycje</strong>
+        </div>
+
+        @foreach (var item in _newDelivery.Items)
+        {
+            <div style="display:grid; grid-template-columns: 1fr 180px 120px; gap:.75rem; margin-top:.5rem; align-items:end;">
+                <div>
+                    <RadzenLabel Text="Surowiec" />
+                    <RadzenDropDown Data="@_materialOptions"
+                                    TextProperty="Name"
+                                    ValueProperty="Id"
+                                    TValue="Guid?"
+                                    @bind-Value="item.MaterialId"
+                                    Style="width:100%;" />
+                </div>
+                <div>
+                    <RadzenLabel Text="Ilość" />
+                    <RadzenNumeric @bind-Value="item.Quantity"
+                                   TValue="decimal"
+                                   Min="0.01m"
+                                   Step="0.01m"
+                                   Style="width:100%;" />
+                </div>
+                <div>
+                    <RadzenButton Text="Usuń"
+                                  Icon="delete"
+                                  Size="ButtonSize.Small"
+                                  Variant="Variant.Outlined"
+                                  ButtonStyle="ButtonStyle.Danger"
+                                  Click="@(() => RemoveItem(item))"
+                                  Disabled="@(_newDelivery.Items.Count == 1)" />
+                </div>
+            </div>
+        }
+
+        <div style="margin-top:.75rem;">
+            <RadzenButton Text="Dodaj pozycję" Icon="add" Size="ButtonSize.Small" Variant="Variant.Outlined" Click="@AddItem" />
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_addError))
+        {
+            <div style="margin-top:.75rem; color:#b42318;">@_addError</div>
+        }
+
+        <div style="margin-top:1rem; display:flex; gap:.5rem; justify-content:flex-end;">
+            <RadzenButton Text="Zapisz dostawę" Icon="save" Click="@CreateDelivery" Disabled="@_savingDelivery" />
+            <RadzenButton Text="Anuluj" Variant="Variant.Outlined" Click="@ToggleAddPanel" Disabled="@_savingDelivery" />
+        </div>
+    </div>
+}
+
+@if (_loading)
+{
+    <div style="margin: 1rem 0;">
+        <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" />
+    </div>
+}
+else
+{
+    <RadzenDataGrid Data="@_deliveries"
+                    TItem="DeliveryListItem"
+                    Style="min-width: 1180px;"
+                    AllowSorting="true"
+                    AllowFiltering="true"
+                    FilterMode="FilterMode.Advanced"
+                    AllowPaging="true"
+                    PageSize="20"
+                    EmptyText="Brak dostaw do wyświetlenia.">
+        <Columns>
+            <RadzenDataGridColumn TItem="DeliveryListItem" Property="DeliveryIdShort" Title="ID dostawy" Width="200px" Filterable="true">
+                <Template Context="d">@d.DeliveryIdShort</Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn TItem="DeliveryListItem" Property="CustomerDisplay" Title="Klient" Width="330px" Filterable="true">
+                <Template Context="d">@d.CustomerDisplay</Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn TItem="DeliveryListItem" Property="Status" Title="Status" Width="200px" Filterable="true" Type="typeof(DeliveryStatus)">
+                <Template Context="d">@d.Status</Template>
+            </RadzenDataGridColumn>
+            <RadzenDataGridColumn TItem="DeliveryListItem" Title="Akcje" Filterable="false" Sortable="false" Width="360px">
+                <Template Context="d">
+                    <RadzenButton Text="Szczegóły"
+                                  Icon="visibility"
+                                  Size="ButtonSize.Small"
+                                  Variant="Variant.Outlined"
+                                  Click="@(async () => await ShowDetails(d.Id))" />
+                    @if (d.Status == DeliveryStatus.Zarejestrowana)
+                    {
+                        <RadzenButton Text="Anuluj"
+                                      Icon="block"
+                                      Size="ButtonSize.Small"
+                                      Variant="Variant.Outlined"
+                                      ButtonStyle="ButtonStyle.Danger"
+                                      Click="@(async () => { _selectedDelivery = null; await CancelDelivery(d.Id); })" />
+                        <RadzenButton Text="Zakończ"
+                                      Icon="check"
+                                      Size="ButtonSize.Small"
+                                      Variant="Variant.Outlined"
+                                      Click="@(async () => { _selectedDelivery = null; await CompleteDelivery(d.Id); })"
+                                      style="margin-left: .5rem;" />
+                    }
+                    else if (d.Status == DeliveryStatus.Anulowana)
+                    {
+                        <RadzenButton Text="Przywróć"
+                                      Icon="undo"
+                                      Size="ButtonSize.Small"
+                                      Variant="Variant.Outlined"
+                                      Click="@(async () => { _selectedDelivery = null; await RestoreDelivery(d.Id); })"
+                                      style="margin-left: .5rem;" />
+                    }
+                </Template>
+            </RadzenDataGridColumn>
+        </Columns>
+    </RadzenDataGrid>
+
+    @if (_selectedDelivery is not null)
+    {
+        <div class="customers-empty-filter" style="margin-top: 1rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.5rem;">
+                <strong>Szczegóły dostawy @(_selectedDelivery.Id.ToString()[..8])</strong>
+                <RadzenButton Text="Zamknij" Size="ButtonSize.Small" Variant="Variant.Outlined" Click="@CloseDetails" />
+            </div>
+            <div>Data: @_selectedDelivery.DeliveryDate.ToString("yyyy-MM-dd")</div>
+            <div>Klient: @GetCustomerDisplay(_selectedDelivery.CustomerId)</div>
+            <div>Status: @TranslateDeliveryStatus(_selectedDelivery.Status)</div>
+            <div>Liczba pozycji: @_selectedDelivery.Items.Count</div>
+            @if (string.Equals(_selectedDelivery.Status, "Registered", StringComparison.OrdinalIgnoreCase))
+            {
+                <div style="margin-top:.75rem; display:flex; gap:.5rem; flex-wrap:wrap;">
+                    <RadzenButton Text="Anuluj" Icon="block" Variant="Variant.Outlined" ButtonStyle="ButtonStyle.Danger" Size="ButtonSize.Small"
+                                  Click="@(async () => { var id = _selectedDelivery!.Id; _selectedDelivery = null; await CancelDelivery(id); })" />
+                    <RadzenButton Text="Zakończ" Icon="check" Variant="Variant.Outlined" Size="ButtonSize.Small"
+                                  Click="@(async () => { var id = _selectedDelivery!.Id; _selectedDelivery = null; await CompleteDelivery(id); })" />
+                </div>
+            }
+            else if (string.Equals(_selectedDelivery.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                <div style="margin-top:.75rem; display:flex; gap:.5rem; flex-wrap:wrap;">
+                    <RadzenButton Text="Przywróć" Icon="undo" Variant="Variant.Outlined" Size="ButtonSize.Small"
+                                  Click="@(async () => { var id = _selectedDelivery!.Id; _selectedDelivery = null; await RestoreDelivery(id); })" />
+                </div>
+            }
+            <div style="margin-top:.75rem;"><strong>Pozycje:</strong></div>
+            <div class="delivery-items-grid">
+                @for (var idx = 0; idx < _selectedDelivery.Items.Count; idx++)
+                {
+                    var item = _selectedDelivery.Items.ElementAt(idx);
+                    <div class="delivery-position-box">
+                        <div class="delivery-position-box__title">@(@idx + 1). pozycja</div>
+                        <div class="delivery-position-box__text">
+                            @GetMaterialDisplay(item.MaterialId) @item.Quantity.ToString("0.##") @GetMaterialUnitLabel(item.MaterialId)
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private List<global::Deliveries.Shared.Dtos.DeliveryDto> _deliveriesRaw = new();
+    private List<DeliveryListItem> _deliveries = new();
+    private Dictionary<Guid, string> _customerNameById = new();
+    private Dictionary<Guid, string> _materialNameById = new();
+    private Dictionary<Guid, string> _materialUnitById = new();
+    private List<CustomerOption> _customerOptions = new();
+    private List<MaterialOption> _materialOptions = new();
+    private global::Deliveries.Shared.Dtos.DeliveryDto? _selectedDelivery;
+    private bool _loading;
+    private bool _includeCancelled = true;
+    private bool _addPanelOpen;
+    private bool _savingDelivery;
+    private string? _addError;
+    private CreateDeliveryModel _newDelivery = CreateDeliveryModel.CreateDefault();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDeliveries();
+    }
+
+    private async Task LoadDeliveries()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            var deliveriesUrl = BaseUrl + $"/api/deliveries?includeCancelled=true";
+            _deliveriesRaw = await Http.GetFromJsonAsync<List<global::Deliveries.Shared.Dtos.DeliveryDto>>(deliveriesUrl) ?? new();
+            var customers = await Http.GetFromJsonAsync<List<global::Customers.Shared.Dtos.CustomerDto>>(BaseUrl + "/api/customers?includeHidden=true") ?? new();
+            var materials = await Http.GetFromJsonAsync<List<global::Materials.Shared.Dtos.MaterialDto>>(BaseUrl + "/api/materials?activeOnly=false") ?? new();
+            _customerNameById = customers.ToDictionary(c => c.Id, c => $"{c.FirstName} {c.LastName}");
+            _materialNameById = materials.ToDictionary(m => m.Id, m => m.Name);
+            _materialUnitById = materials.ToDictionary(m => m.Id, m => m.Unit);
+            _customerOptions = customers
+                .Where(c => !c.IsDeleted)
+                .OrderBy(c => c.LastName)
+                .ThenBy(c => c.FirstName)
+                .Select(c => new CustomerOption(c.Id, $"{c.FirstName} {c.LastName}"))
+                .ToList();
+            _materialOptions = materials
+                .Where(m => m.IsActive)
+                .OrderBy(m => m.Name)
+                .Select(m => new MaterialOption(m.Id, $"{m.Name} ({m.Code})"))
+                .ToList();
+
+            _deliveries = _deliveriesRaw
+                .OrderByDescending(d => d.DeliveryDate)
+                .Select(d => new DeliveryListItem(
+                    d.Id,
+                    d.Id.ToString()[..8],
+                    GetCustomerDisplay(d.CustomerId),
+                    MapDeliveryStatus(d.Status)))
+                .ToList();
+
+            if (_selectedDelivery is not null)
+                _selectedDelivery = _deliveriesRaw.FirstOrDefault(d => d.Id == _selectedDelivery.Id);
+        }
+        catch
+        {
+            _deliveriesRaw = new();
+            _deliveries = new();
+            _customerNameById = new();
+            _materialNameById = new();
+            _materialUnitById = new();
+            _customerOptions = new();
+            _materialOptions = new();
+            _selectedDelivery = null;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task CancelDelivery(Guid deliveryId)
+    {
+        try
+        {
+            var url = BaseUrl + $"/api/deliveries/{deliveryId}";
+            var response = await Http.DeleteAsync(url);
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadDeliveries();
+                if (_selectedDelivery?.Id == deliveryId)
+                    _selectedDelivery = null;
+            }
+            else
+            {
+                var errorMsg = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+                NotificationService.Notify(NotificationSeverity.Error, "Błąd", errorMsg);
+            }
+        }
+        catch
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Błąd", "Nie udało się połączyć z serwerem.");
+        }
+    }
+
+    private async Task RestoreDelivery(Guid deliveryId)
+    {
+        try
+        {
+            var url = BaseUrl + $"/api/deliveries/{deliveryId}/restore";
+            var response = await Http.PatchAsync(url, null);
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadDeliveries();
+            }
+            else
+            {
+                var errorMsg = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+                NotificationService.Notify(NotificationSeverity.Error, "Błąd", errorMsg);
+            }
+        }
+        catch
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Błąd", "Nie udało się połączyć z serwerem.");
+        }
+    }
+
+    private async Task CompleteDelivery(Guid deliveryId)
+    {
+        try
+        {
+            var url = BaseUrl + $"/api/deliveries/{deliveryId}/complete";
+            var response = await Http.PatchAsync(url, null);
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadDeliveries();
+            }
+            else
+            {
+                var errorMsg = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+                NotificationService.Notify(NotificationSeverity.Error, "Błąd", errorMsg);
+            }
+        }
+        catch
+        {
+            NotificationService.Notify(NotificationSeverity.Error, "Błąd", "Nie udało się połączyć z serwerem.");
+        }
+    }
+
+    private async Task ShowDetails(Guid deliveryId)
+    {
+        try
+        {
+            var url = BaseUrl + $"/api/deliveries/{deliveryId}";
+            _selectedDelivery = await Http.GetFromJsonAsync<global::Deliveries.Shared.Dtos.DeliveryDto>(url);
+        }
+        catch
+        {
+            _selectedDelivery = null;
+        }
+    }
+
+    private void CloseDetails()
+    {
+        _selectedDelivery = null;
+    }
+
+    private string GetCustomerDisplay(Guid customerId)
+    {
+        return _customerNameById.TryGetValue(customerId, out var name)
+            ? name
+            : $"Klient {customerId.ToString()[..8]}";
+    }
+
+    private string GetMaterialDisplay(Guid materialId)
+    {
+        return _materialNameById.TryGetValue(materialId, out var name)
+            ? name
+            : $"Surowiec {materialId.ToString()[..8]}";
+    }
+
+    private string GetMaterialUnit(Guid materialId)
+    {
+        return _materialUnitById.TryGetValue(materialId, out var unit)
+            ? unit
+            : "";
+    }
+
+    private string GetMaterialUnitLabel(Guid materialId)
+    {
+        var unit = GetMaterialUnit(materialId);
+        return unit switch
+        {
+            "Kg" => "kg",
+            "Ton" => "t",
+            "Szt" => "szt.",
+            "M2" => "m²",
+            "M3" => "m³",
+            "Litr" => "litr",
+            _ => unit
+        };
+    }
+
+    private enum DeliveryStatus
+    {
+        Zarejestrowana,
+        Anulowana,
+        Zakończona
+    }
+
+    private static DeliveryStatus MapDeliveryStatus(string status)
+    {
+        return status switch
+        {
+            "Registered" => DeliveryStatus.Zarejestrowana,
+            "Cancelled" => DeliveryStatus.Anulowana,
+            "Completed" => DeliveryStatus.Zakończona,
+            // fallback for already localized values
+            "Zarejestrowana" => DeliveryStatus.Zarejestrowana,
+            "Anulowana" => DeliveryStatus.Anulowana,
+            "Zakończona" => DeliveryStatus.Zakończona,
+            _ => DeliveryStatus.Zarejestrowana
+        };
+    }
+
+    private string TranslateDeliveryStatus(string status)
+    {
+        return status switch
+        {
+            "Registered" => "Zarejestrowana",
+            "Cancelled" => "Anulowana",
+            "Completed" => "Zakończona",
+            _ => status
+        };
+    }
+
+    private void ToggleAddPanel()
+    {
+        _addPanelOpen = !_addPanelOpen;
+        _addError = null;
+        if (_addPanelOpen)
+            _newDelivery = CreateDeliveryModel.CreateDefault();
+    }
+
+    private void AddItem()
+    {
+        _newDelivery.Items.Add(new CreateDeliveryItemModel());
+    }
+
+    private void RemoveItem(CreateDeliveryItemModel item)
+    {
+        if (_newDelivery.Items.Count == 1)
+            return;
+        _newDelivery.Items.Remove(item);
+    }
+
+    private async Task CreateDelivery()
+    {
+        _addError = null;
+
+        if (_newDelivery.CustomerId is null || _newDelivery.CustomerId == Guid.Empty)
+        {
+            _addError = "Wybierz klienta.";
+            return;
+        }
+
+        var validItems = _newDelivery.Items
+            .Where(i => i.MaterialId is not null && i.MaterialId != Guid.Empty && i.Quantity > 0)
+            .ToList();
+
+        if (validItems.Count == 0)
+        {
+            _addError = "Dodaj co najmniej jedną poprawną pozycję dostawy.";
+            return;
+        }
+
+        _savingDelivery = true;
+        try
+        {
+            var payload = new
+            {
+                CustomerId = _newDelivery.CustomerId.Value,
+                DeliveryDate = _newDelivery.DeliveryDate,
+                Items = validItems.Select(i => new { MaterialId = i.MaterialId!.Value, Quantity = i.Quantity }).ToList()
+            };
+
+            var response = await Http.PostAsJsonAsync(BaseUrl + "/api/deliveries", payload);
+            if (response.IsSuccessStatusCode)
+            {
+                _addPanelOpen = false;
+                _newDelivery = CreateDeliveryModel.CreateDefault();
+                await LoadDeliveries();
+                return;
+            }
+
+            _addError = await ApiErrorResponseParser.GetErrorMessageAsync(response);
+        }
+        catch
+        {
+            _addError = "Nie udało się połączyć z serwerem.";
+        }
+        finally
+        {
+            _savingDelivery = false;
+        }
+    }
+
+    private string BaseUrl => new Uri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority);
+
+    private sealed record DeliveryListItem(
+        Guid Id,
+        string DeliveryIdShort,
+        string CustomerDisplay,
+        DeliveryStatus Status);
+
+    private sealed record CustomerOption(Guid Id, string Name);
+    private sealed record MaterialOption(Guid Id, string Name);
+
+    private sealed class CreateDeliveryModel
+    {
+        public Guid? CustomerId { get; set; }
+        public DateTime DeliveryDate { get; set; } = DateTime.Today;
+        public List<CreateDeliveryItemModel> Items { get; set; } = new() { new CreateDeliveryItemModel() };
+
+        public static CreateDeliveryModel CreateDefault() => new();
+    }
+
+    private sealed class CreateDeliveryItemModel
+    {
+        public Guid? MaterialId { get; set; }
+        public decimal Quantity { get; set; } = 1m;
+    }
+}

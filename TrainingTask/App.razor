@@ -1,0 +1,14 @@
+@using Radzen.Blazor
+<RadzenTheme Theme="material" />
+
+<Router AppAssembly="typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="typeof(MainLayout)">
+            <h1>Strona nie znaleziona</h1>
+            <p>Adres nie istnieje. <a href="/">Wróć do strony głównej</a></p>
+        </LayoutView>
+    </NotFound>
+</Router>
